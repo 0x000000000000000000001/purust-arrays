@@ -1,6 +1,5 @@
 use purust_core::*;
 use std::rc::Rc;
-use std::sync::Mutex;
 
 pub fn Data_Array_length(xs: UnknownType) -> i64 {
     // A length read must not clone the backing buffer reference.
@@ -36,16 +35,16 @@ pub fn Data_Array_fromFoldableImpl() -> UnknownType {
     Value::Func2(Func2::Static(|foldr, xs| {
         // The universally quantified accumulator is an index into this private
         // persistent list arena. Construction and release both use bounded stack.
-        let nodes = Rc::new(Mutex::new(Vec::<(Value, i64)>::new()));
+        let nodes = Rc::new(perceus_ptr::CellLock::new(Vec::<(Value, i64)>::new()));
         let captured = nodes.clone();
         let cons = Value::Func2(Func2::Shared(Rc::new(move |head, tail| {
-            let mut nodes = captured.lock().unwrap();
+            let mut nodes = captured.lock();
             let index = nodes.len() as i64;
             nodes.push((head, tail.unwrap_int()));
             Value::Int(index)
         })));
         let mut index = foldr.unwrap_func3()(cons, Value::Int(-1), xs).unwrap_int();
-        let nodes = nodes.lock().unwrap();
+        let nodes = nodes.lock();
         let mut result = Vec::new();
         while index >= 0 {
             let (value, next) = &nodes[index as usize];
@@ -164,9 +163,43 @@ pub fn Data_Array_reverse(xs: UnknownType) -> UnknownType {
 }
 
 pub fn Data_Array_concat(arrays: UnknownType) -> UnknownType {
-    let mut result = Vec::new();
-    for xs in arrays.array_iter() {
-        result.extend(xs.array_iter());
+    let outer = arrays.unwrap_array();
+    let mut total_len = 0usize;
+    let mut all_ints = !outer.is_empty();
+    for xs in outer.iter() {
+        match xs.resolve() {
+            Value::IntArray(v) => total_len += v.len(),
+            Value::Array(v) => {
+                total_len += v.len();
+                if !v.is_empty() {
+                    all_ints = false;
+                }
+            }
+            _ => {
+                let len = xs.array_len();
+                total_len += len;
+                if len > 0 {
+                    all_ints = false;
+                }
+            }
+        }
+    }
+    if all_ints && total_len > 0 {
+        let mut result = Vec::with_capacity(total_len);
+        for xs in outer.iter() {
+            if let Value::IntArray(v) = xs.resolve() {
+                result.extend_from_slice(v.as_slice());
+            }
+        }
+        return mk_int_array(result);
+    }
+    let mut result = Vec::with_capacity(total_len);
+    for xs in outer.iter() {
+        match xs.resolve() {
+            Value::Array(v) => result.extend(v.iter().cloned()),
+            Value::IntArray(v) => result.extend(v.iter().map(|&n| Value::Int(n))),
+            _ => result.extend(xs.array_iter()),
+        }
     }
     mk_array(result)
 }
@@ -210,18 +243,47 @@ pub fn Data_Array_filterImpl() -> UnknownType {
 pub fn Data_Array_partitionImpl() -> UnknownType {
     Value::Func2(Func2::Static(|f, xs| {
         let f = f.unwrap_func1();
-        let mut yes = Vec::new();
-        let mut no = Vec::new();
-        for value in xs.array_iter() {
-            if f(value.clone()).unwrap_bool() {
-                yes.push(value);
-            } else {
-                no.push(value);
+        let (yes_val, no_val) = match purust_core::IntItems::from(&xs) {
+            purust_core::IntItems::Ints(values) => {
+                let mut yes = Vec::with_capacity(values.len());
+                let mut no = Vec::with_capacity(values.len());
+                for &v in values.iter() {
+                    if f(Value::Int(v)).unwrap_bool() {
+                        yes.push(v);
+                    } else {
+                        no.push(v);
+                    }
+                }
+                (mk_int_array(yes), mk_int_array(no))
             }
-        }
+            purust_core::IntItems::Boxed(values) => {
+                let mut yes = Vec::with_capacity(values.len());
+                let mut no = Vec::with_capacity(values.len());
+                for value in values.iter() {
+                    if f(value.clone()).unwrap_bool() {
+                        yes.push(value.clone());
+                    } else {
+                        no.push(value.clone());
+                    }
+                }
+                (mk_array(yes), mk_array(no))
+            }
+            purust_core::IntItems::Native(_) => {
+                let mut yes = Vec::new();
+                let mut no = Vec::new();
+                for value in xs.array_iter() {
+                    if f(value.clone()).unwrap_bool() {
+                        yes.push(value);
+                    } else {
+                        no.push(value);
+                    }
+                }
+                (mk_array(yes), mk_array(no))
+            }
+        };
         let mut record = Record_a::default();
-        record.set_field("yes", mk_array(yes));
-        record.set_field("no", mk_array(no));
+        record.set_field("yes", yes_val);
+        record.set_field("no", no_val);
         Value::Record_a(PerceusPtr::new(record))
     }))
 }

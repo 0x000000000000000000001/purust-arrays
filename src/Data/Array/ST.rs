@@ -1,22 +1,92 @@
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard};
 
-// A mutable cell owns a shared immutable buffer. The unsafe conversions share
-// that buffer in O(1); a subsequent mutation copies it only when still shared.
-pub struct PurustSTArray(Mutex<Rc<Vec<crate::UnknownType>>>);
+// A mutable cell owns a shared immutable buffer. Keeping integer arrays unboxed
+// (`Ints`) eliminates 4x memory traffic on thaw/push/peek/poke/sort/freeze and
+// upgrades lazily to `Boxed` only if a non-Int element is stored.
+pub enum PurustSTBuf {
+    Empty,
+    Ints(Rc<Vec<i64>>),
+    Boxed(Rc<Vec<crate::UnknownType>>),
+}
 
-impl PurustSTArray {
-    pub fn lock(&self) -> MutexGuard<'_, Rc<Vec<crate::UnknownType>>> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+impl PurustSTBuf {
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        match self {
+            PurustSTBuf::Empty => 0,
+            PurustSTBuf::Ints(v) => v.len(),
+            PurustSTBuf::Boxed(v) => v.len(),
+        }
+    }
+
+    #[inline]
+    fn to_boxed(&mut self) -> &mut Rc<Vec<crate::UnknownType>> {
+        match self {
+            PurustSTBuf::Empty => {
+                *self = PurustSTBuf::Boxed(Rc::new(Vec::new()));
+            }
+            PurustSTBuf::Ints(v) => {
+                let boxed: Vec<crate::UnknownType> = v.iter().map(|&x| crate::Value::Int(x)).collect();
+                *self = PurustSTBuf::Boxed(Rc::new(boxed));
+            }
+            PurustSTBuf::Boxed(_) => {}
+        }
+        match self {
+            PurustSTBuf::Boxed(v) => v,
+            _ => unreachable!(),
+        }
+    }
+
+    #[inline(always)]
+    pub fn get(&self, index: usize) -> Option<crate::UnknownType> {
+        match self {
+            PurustSTBuf::Empty => None,
+            PurustSTBuf::Ints(v) => v.get(index).map(|&x| crate::Value::Int(x)),
+            PurustSTBuf::Boxed(v) => v.get(index).cloned(),
+        }
+    }
+
+    #[inline(always)]
+    pub fn set(&mut self, index: usize, value: crate::UnknownType) -> bool {
+        if index >= self.len() {
+            return false;
+        }
+        match self {
+            PurustSTBuf::Empty => false,
+            PurustSTBuf::Ints(v) => {
+                if let crate::Value::Int(n) = value {
+                    Rc::make_mut(v)[index] = n;
+                    return true;
+                }
+                let boxed = self.to_boxed();
+                Rc::make_mut(boxed)[index] = value;
+                true
+            }
+            PurustSTBuf::Boxed(v) => {
+                Rc::make_mut(v)[index] = value;
+                true
+            }
+        }
     }
 }
 
+pub struct PurustSTArray(perceus_ptr::CellLock<PurustSTBuf>);
+
+impl PurustSTArray {
+    #[inline(always)]
+    pub fn lock(&self) -> perceus_ptr::CellLockGuard<'_, PurustSTBuf> {
+        self.0.lock()
+    }
+}
+
+#[inline(always)]
 pub fn purust_st_array(value: &crate::UnknownType) -> &PurustSTArray {
     value.unwrap_class::<PurustSTArray>()
 }
 
-fn purust_st_array_box(values: Rc<Vec<crate::UnknownType>>) -> crate::UnknownType {
-    crate::Value::Class(Rc::new(PurustSTArray(Mutex::new(values))))
+#[inline(always)]
+fn purust_st_array_box(buf: PurustSTBuf) -> crate::UnknownType {
+    crate::Value::Class(Rc::new(PurustSTArray(perceus_ptr::CellLock::new(buf))))
 }
 
 fn purust_st_array_removed(
@@ -30,69 +100,148 @@ fn purust_st_array_removed(
     }
 }
 
+#[inline]
+pub fn Data_Array_ST_new_now() -> crate::UnknownType {
+    purust_st_array_box(PurustSTBuf::Empty)
+}
+
 pub fn Data_Array_ST_new() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Static(|_| purust_st_array_box(Rc::new(Vec::new()))))
+    crate::Value::Func1(purust_core::Func1::Static(|_| Data_Array_ST_new_now()))
+}
+
+#[inline]
+pub fn Data_Array_ST_unsafeFreeze_now(array: crate::UnknownType) -> crate::UnknownType {
+    match &*purust_st_array(&array).lock() {
+        PurustSTBuf::Empty => crate::Value::Array(Rc::new(Vec::new())),
+        PurustSTBuf::Ints(v) => crate::Value::IntArray(v.clone()),
+        PurustSTBuf::Boxed(v) => crate::Value::Array(v.clone()),
+    }
 }
 
 pub fn Data_Array_ST_unsafeFreezeImpl() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Static(|array| {
-        crate::Value::Array(purust_st_array(&array).lock().clone())
-    }))
+    crate::Value::Func1(purust_core::Func1::Static(Data_Array_ST_unsafeFreeze_now))
+}
+
+#[inline]
+pub fn Data_Array_ST_unsafeThaw_now(array: crate::UnknownType) -> crate::UnknownType {
+    let buf = match array.resolve() {
+        crate::Value::IntArray(v) => PurustSTBuf::Ints(v.clone()),
+        crate::Value::Array(v) => PurustSTBuf::Boxed(v.clone()),
+        _ => PurustSTBuf::Boxed(array.unwrap_array()),
+    };
+    purust_st_array_box(buf)
 }
 
 pub fn Data_Array_ST_unsafeThawImpl() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Static(|array| purust_st_array_box(array.unwrap_array())))
+    crate::Value::Func1(purust_core::Func1::Static(Data_Array_ST_unsafeThaw_now))
+}
+
+#[inline]
+pub fn Data_Array_ST_freeze_now(array: crate::UnknownType) -> crate::UnknownType {
+    match &*purust_st_array(&array).lock() {
+        PurustSTBuf::Empty => crate::Value::Array(Rc::new(Vec::new())),
+        PurustSTBuf::Ints(v) => crate::Value::IntArray(Rc::new(v.as_ref().clone())),
+        PurustSTBuf::Boxed(v) => crate::Value::Array(Rc::new(v.as_ref().clone())),
+    }
 }
 
 pub fn Data_Array_ST_freezeImpl() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Static(|array| {
-        crate::Value::Array(Rc::new(purust_st_array(&array).lock().as_ref().clone()))
-    }))
+    crate::Value::Func1(purust_core::Func1::Static(Data_Array_ST_freeze_now))
+}
+
+#[inline]
+pub fn Data_Array_ST_thaw_now(array: crate::UnknownType) -> crate::UnknownType {
+    let buf = match array.resolve() {
+        crate::Value::IntArray(v) => PurustSTBuf::Ints(Rc::new(v.as_ref().clone())),
+        crate::Value::Array(v) => PurustSTBuf::Boxed(Rc::new(v.as_ref().clone())),
+        _ => PurustSTBuf::Boxed(Rc::new(array.unwrap_array().as_ref().clone())),
+    };
+    purust_st_array_box(buf)
 }
 
 pub fn Data_Array_ST_thawImpl() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Static(|array| {
-        purust_st_array_box(Rc::new(array.unwrap_array().as_ref().clone()))
-    }))
+    crate::Value::Func1(purust_core::Func1::Static(Data_Array_ST_thaw_now))
+}
+
+#[inline]
+pub fn Data_Array_ST_clone_now(array: crate::UnknownType) -> crate::UnknownType {
+    let buf = match &*purust_st_array(&array).lock() {
+        PurustSTBuf::Empty => PurustSTBuf::Empty,
+        PurustSTBuf::Ints(v) => PurustSTBuf::Ints(Rc::new(v.as_ref().clone())),
+        PurustSTBuf::Boxed(v) => PurustSTBuf::Boxed(Rc::new(v.as_ref().clone())),
+    };
+    purust_st_array_box(buf)
 }
 
 pub fn Data_Array_ST_cloneImpl() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Static(|array| {
-        purust_st_array_box(Rc::new(purust_st_array(&array).lock().as_ref().clone()))
-    }))
+    crate::Value::Func1(purust_core::Func1::Static(Data_Array_ST_clone_now))
+}
+
+#[inline]
+pub fn Data_Array_ST_length_now(array: crate::UnknownType) -> crate::UnknownType {
+    crate::mk_int(purust_st_array(&array).lock().len() as i64)
 }
 
 pub fn Data_Array_ST_lengthImpl() -> crate::UnknownType {
-    crate::Value::Func1(purust_core::Func1::Static(|array| {
-        crate::mk_int(purust_st_array(&array).lock().len() as i64)
-    }))
+    crate::Value::Func1(purust_core::Func1::Static(Data_Array_ST_length_now))
+}
+
+#[inline(always)]
+pub fn Data_Array_ST_peek_now(index: i64, array: &crate::UnknownType) -> Option<crate::UnknownType> {
+    usize::try_from(index).ok()
+        .and_then(|index| purust_st_array(array).lock().get(index))
 }
 
 pub fn Data_Array_ST_peekImpl() -> crate::UnknownType {
     crate::Value::Func4(purust_core::Func4::Static(|just, nothing, index, array| {
-        let value = usize::try_from(index.unwrap_int()).ok()
-            .and_then(|index| purust_st_array(&array).lock().get(index).cloned());
+        let value = Data_Array_ST_peek_now(index.unwrap_int(), &array);
         purust_st_array_removed(just, nothing, value)
     }))
 }
 
+#[inline(always)]
+pub fn Data_Array_ST_poke_ref_now(index: i64, value: crate::UnknownType, array: &crate::UnknownType) -> crate::UnknownType {
+    let cell = purust_st_array(array);
+    let mut buf = cell.lock();
+    let Some(idx) = usize::try_from(index).ok().filter(|&i| i < buf.len()) else {
+        return crate::Value::Bool(false);
+    };
+    match &mut *buf {
+        PurustSTBuf::Empty => return crate::Value::Bool(false),
+        PurustSTBuf::Ints(v) => {
+            if let crate::Value::Int(n) = value {
+                Rc::make_mut(v)[idx] = n;
+                return crate::Value::Bool(true);
+            }
+            let boxed = buf.to_boxed();
+            Rc::make_mut(boxed)[idx] = value;
+            crate::Value::Bool(true)
+        }
+        PurustSTBuf::Boxed(v) => {
+            Rc::make_mut(v)[idx] = value;
+            crate::Value::Bool(true)
+        }
+    }
+}
+
+#[inline]
+pub fn Data_Array_ST_poke_now(index: i64, value: crate::UnknownType, array: crate::UnknownType) -> crate::UnknownType {
+    Data_Array_ST_poke_ref_now(index, value, &array)
+}
+
 pub fn Data_Array_ST_pokeImpl() -> crate::UnknownType {
     crate::Value::Func3(purust_core::Func3::Static(|index, value, array| {
-        let cell = purust_st_array(&array);
-        let mut values = cell.lock();
-        let index = usize::try_from(index.unwrap_int()).ok();
-        if let Some(index) = index.filter(|&index| index < values.len()) {
-            Rc::make_mut(&mut values)[index] = value;
-            crate::Value::Bool(true)
-        } else {
-            crate::Value::Bool(false)
-        }
+        Data_Array_ST_poke_ref_now(index.unwrap_int(), value, &array)
     }))
 }
 
 pub fn Data_Array_ST_popImpl() -> crate::UnknownType {
     crate::Value::Func3(purust_core::Func3::Static(|just, nothing, array| {
-        let value = Rc::make_mut(&mut purust_st_array(&array).lock()).pop();
+        let value = match &mut *purust_st_array(&array).lock() {
+            PurustSTBuf::Empty => None,
+            PurustSTBuf::Ints(v) => Rc::make_mut(v).pop().map(crate::Value::Int),
+            PurustSTBuf::Boxed(v) => Rc::make_mut(v).pop(),
+        };
         purust_st_array_removed(just, nothing, value)
     }))
 }
@@ -101,71 +250,302 @@ pub fn Data_Array_ST_shiftImpl() -> crate::UnknownType {
     crate::Value::Func3(purust_core::Func3::Static(|just, nothing, array| {
         let cell = purust_st_array(&array);
         let value = {
-            let mut values = cell.lock();
-            if values.is_empty() { None } else { Some(Rc::make_mut(&mut values).remove(0)) }
+            let mut buf = cell.lock();
+            match &mut *buf {
+                PurustSTBuf::Empty => None,
+                PurustSTBuf::Ints(v) => {
+                    if v.is_empty() { None } else { Some(crate::Value::Int(Rc::make_mut(v).remove(0))) }
+                }
+                PurustSTBuf::Boxed(v) => {
+                    if v.is_empty() { None } else { Some(Rc::make_mut(v).remove(0)) }
+                }
+            }
         };
         purust_st_array_removed(just, nothing, value)
     }))
 }
 
+#[inline(always)]
+pub fn Data_Array_ST_push_ref_now(value: crate::UnknownType, array: &crate::UnknownType) -> crate::UnknownType {
+    let cell = purust_st_array(array);
+    let mut buf = cell.lock();
+    let len = match &mut *buf {
+        PurustSTBuf::Empty => match value {
+            crate::Value::Int(n) => {
+                let mut v = Vec::with_capacity(16);
+                v.push(n);
+                *buf = PurustSTBuf::Ints(Rc::new(v));
+                1
+            }
+            other => {
+                let mut v = Vec::with_capacity(16);
+                v.push(other);
+                *buf = PurustSTBuf::Boxed(Rc::new(v));
+                1
+            }
+        },
+        PurustSTBuf::Ints(v) => {
+            if let crate::Value::Int(n) = value {
+                let vec = Rc::make_mut(v);
+                vec.push(n);
+                vec.len()
+            } else {
+                let boxed = buf.to_boxed();
+                let vec = Rc::make_mut(boxed);
+                vec.push(value);
+                vec.len()
+            }
+        }
+        PurustSTBuf::Boxed(v) => {
+            let vec = Rc::make_mut(v);
+            vec.push(value);
+            vec.len()
+        }
+    };
+    crate::mk_int(len as i64)
+}
+
+#[inline]
+pub fn Data_Array_ST_push_now(value: crate::UnknownType, array: crate::UnknownType) -> crate::UnknownType {
+    Data_Array_ST_push_ref_now(value, &array)
+}
+
 pub fn Data_Array_ST_pushImpl() -> crate::UnknownType {
-    crate::Value::Func2(purust_core::Func2::Static(|value, array| {
-        let cell = purust_st_array(&array);
-        let mut values = cell.lock();
-        Rc::make_mut(&mut values).push(value);
-        crate::mk_int(values.len() as i64)
-    }))
+    crate::Value::Func2(purust_core::Func2::Static(Data_Array_ST_push_now))
+}
+
+#[inline]
+pub fn Data_Array_ST_pushAll_now(inserted: crate::UnknownType, array: crate::UnknownType) -> crate::UnknownType {
+    let cell = purust_st_array(&array);
+    let mut buf = cell.lock();
+    match (inserted.resolve(), &mut *buf) {
+        (crate::Value::IntArray(ins), PurustSTBuf::Empty) => {
+            let len = ins.len();
+            *buf = PurustSTBuf::Ints(Rc::new(ins.as_ref().clone()));
+            return crate::mk_int(len as i64);
+        }
+        (crate::Value::IntArray(ins), PurustSTBuf::Ints(v)) => {
+            let vec = Rc::make_mut(v);
+            vec.extend_from_slice(ins.as_slice());
+            return crate::mk_int(vec.len() as i64);
+        }
+        _ => {}
+    }
+    let inserted = inserted.unwrap_array();
+    let boxed = buf.to_boxed();
+    let vec = Rc::make_mut(boxed);
+    vec.extend(inserted.iter().cloned());
+    crate::mk_int(vec.len() as i64)
 }
 
 pub fn Data_Array_ST_pushAllImpl() -> crate::UnknownType {
-    crate::Value::Func2(purust_core::Func2::Static(|inserted, array| {
-        let inserted = inserted.unwrap_array();
-        let cell = purust_st_array(&array);
-        let mut values = cell.lock();
-        Rc::make_mut(&mut values).extend(inserted.iter().cloned());
-        crate::mk_int(values.len() as i64)
-    }))
+    crate::Value::Func2(purust_core::Func2::Static(Data_Array_ST_pushAll_now))
 }
 
 pub fn Data_Array_ST_unshiftAllImpl() -> crate::UnknownType {
     crate::Value::Func2(purust_core::Func2::Static(|inserted, array| {
-        let inserted = inserted.unwrap_array();
         let cell = purust_st_array(&array);
-        let mut values = cell.lock();
-        Rc::make_mut(&mut values).splice(0..0, inserted.iter().cloned());
-        crate::mk_int(values.len() as i64)
+        let mut buf = cell.lock();
+        match (inserted.resolve(), &mut *buf) {
+            (crate::Value::IntArray(ins), PurustSTBuf::Empty) => {
+                let len = ins.len();
+                *buf = PurustSTBuf::Ints(Rc::new(ins.as_ref().clone()));
+                return crate::mk_int(len as i64);
+            }
+            (crate::Value::IntArray(ins), PurustSTBuf::Ints(v)) => {
+                let vec = Rc::make_mut(v);
+                vec.splice(0..0, ins.iter().copied());
+                return crate::mk_int(vec.len() as i64);
+            }
+            _ => {}
+        }
+        let inserted = inserted.unwrap_array();
+        let boxed = buf.to_boxed();
+        let vec = Rc::make_mut(boxed);
+        vec.splice(0..0, inserted.iter().cloned());
+        crate::mk_int(vec.len() as i64)
     }))
+}
+
+#[inline]
+pub fn Data_Array_ST_splice_now(index: i64, count: i64, inserted: crate::UnknownType, array: crate::UnknownType) -> crate::UnknownType {
+    let cell = purust_st_array(&array);
+    let mut buf = cell.lock();
+    let length = buf.len();
+    let start = if index < 0 {
+        length.saturating_sub(index.unsigned_abs() as usize)
+    } else {
+        (index as usize).min(length)
+    };
+    let removed = (count.max(0) as usize).min(length - start);
+
+    // Keep IntArray unboxed when splicing ints (whether IntArray or all-Int boxed literal).
+    if matches!(&*buf, PurustSTBuf::Ints(_) | PurustSTBuf::Empty) {
+        let all_ints: Option<Vec<i64>> = match inserted.resolve() {
+            crate::Value::IntArray(ins) => Some(ins.as_ref().clone()),
+            crate::Value::Array(ins) => {
+                let mut tmp = Vec::with_capacity(ins.len());
+                let mut ok = true;
+                for item in ins.iter() {
+                    if let crate::Value::Int(n) = item.resolve() {
+                        tmp.push(*n);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok { Some(tmp) } else { None }
+            }
+            _ => None,
+        };
+        if let Some(ins_ints) = all_ints {
+            match &mut *buf {
+                PurustSTBuf::Empty => {
+                    if !ins_ints.is_empty() {
+                        *buf = PurustSTBuf::Ints(Rc::new(ins_ints));
+                    }
+                    return crate::Value::IntArray(Rc::new(Vec::new()));
+                }
+                PurustSTBuf::Ints(v) => {
+                    let result: Vec<i64> = Rc::make_mut(v).splice(start..start + removed, ins_ints).collect();
+                    return crate::Value::IntArray(Rc::new(result));
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    let inserted = inserted.unwrap_array();
+    let boxed = buf.to_boxed();
+    let result = Rc::make_mut(boxed).splice(start..start + removed, inserted.iter().cloned()).collect();
+    crate::Value::Array(Rc::new(result))
 }
 
 pub fn Data_Array_ST_spliceImpl() -> crate::UnknownType {
     crate::Value::Func4(purust_core::Func4::Static(|index, count, inserted, array| {
-        let inserted = inserted.unwrap_array();
-        let cell = purust_st_array(&array);
-        let mut values = cell.lock();
-        let length = values.len();
-        let index = index.unwrap_int();
-        let start = if index < 0 {
-            length.saturating_sub(index.unsigned_abs() as usize)
-        } else {
-            (index as usize).min(length)
-        };
-        let removed = (count.unwrap_int().max(0) as usize).min(length - start);
-        let result = Rc::make_mut(&mut values).splice(start..start + removed, inserted.iter().cloned()).collect();
-        crate::Value::Array(Rc::new(result))
+        Data_Array_ST_splice_now(index.unwrap_int(), count.unwrap_int(), inserted, array)
     }))
+}
+
+#[inline]
+pub fn Data_Array_ST_sort_ints_asc_now(array: crate::UnknownType) -> crate::UnknownType {
+    let cell = purust_st_array(&array);
+    {
+        let mut buf = cell.lock();
+        match &mut *buf {
+            PurustSTBuf::Empty => {}
+            PurustSTBuf::Ints(v) => Rc::make_mut(v).sort_unstable(),
+            PurustSTBuf::Boxed(v) => Rc::make_mut(v).sort_by(|l, r| l.unwrap_int().cmp(&r.unwrap_int())),
+        }
+    }
+    array
+}
+
+#[inline]
+pub fn Data_Array_ST_sort_ints_desc_now(array: crate::UnknownType) -> crate::UnknownType {
+    let cell = purust_st_array(&array);
+    {
+        let mut buf = cell.lock();
+        match &mut *buf {
+            PurustSTBuf::Empty => {}
+            PurustSTBuf::Ints(v) => Rc::make_mut(v).sort_unstable_by(|a, b| b.cmp(a)),
+            PurustSTBuf::Boxed(v) => Rc::make_mut(v).sort_by(|l, r| r.unwrap_int().cmp(&l.unwrap_int())),
+        }
+    }
+    array
+}
+
+#[inline]
+pub fn Data_Array_ST_sort_by_inline<F: FnMut(&crate::UnknownType, &crate::UnknownType) -> std::cmp::Ordering>(
+    mut cmp: F,
+    array: crate::UnknownType,
+) -> crate::UnknownType {
+    let cell = purust_st_array(&array);
+    {
+        let mut buf = cell.lock();
+        match &mut *buf {
+            PurustSTBuf::Empty => {}
+            PurustSTBuf::Ints(v) => {
+                Rc::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Int(l), &crate::Value::Int(r)));
+            }
+            PurustSTBuf::Boxed(v) => {
+                Rc::make_mut(v).sort_by(|left, right| cmp(left, right));
+            }
+        }
+    }
+    array
+}
+
+#[inline]
+pub fn Data_Array_ST_sort_with_inline<
+    K,
+    KF: FnMut(&crate::UnknownType) -> K,
+    CF: FnMut(&K, &K) -> std::cmp::Ordering,
+>(
+    mut key_fn: KF,
+    mut cmp: CF,
+    array: crate::UnknownType,
+) -> crate::UnknownType {
+    let cell = purust_st_array(&array);
+    {
+        let mut buf = cell.lock();
+        match &mut *buf {
+            PurustSTBuf::Empty => {}
+            PurustSTBuf::Ints(values) => {
+                let slice = values.as_slice();
+                let len = slice.len();
+                let mut pairs: Vec<(K, usize)> = Vec::with_capacity(len);
+                for (i, &el) in slice.iter().enumerate() {
+                    pairs.push((key_fn(&crate::Value::Int(el)), i));
+                }
+                pairs.sort_unstable_by(|a, b| cmp(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+                let mut out = Vec::with_capacity(len);
+                for (_, i) in pairs {
+                    out.push(slice[i]);
+                }
+                *values = Rc::new(out);
+            }
+            PurustSTBuf::Boxed(values) => {
+                let slice = values.as_slice();
+                let len = slice.len();
+                let mut pairs: Vec<(K, usize)> = Vec::with_capacity(len);
+                for (i, el) in slice.iter().enumerate() {
+                    pairs.push((key_fn(el), i));
+                }
+                pairs.sort_unstable_by(|a, b| cmp(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+                let mut out = Vec::with_capacity(len);
+                for (_, i) in pairs {
+                    out.push(slice[i].clone());
+                }
+                *values = Rc::new(out);
+            }
+        }
+    }
+    array
 }
 
 pub fn Data_Array_ST_sortByImpl() -> crate::UnknownType {
     crate::Value::Func3(purust_core::Func3::Static(|compare, from_ordering, array| {
+        let compare = compare.unwrap_func2();
+        let from_ordering = from_ordering.unwrap_func1();
         let cell = purust_st_array(&array);
         {
-            let mut values = cell.lock();
-            // Comparators are pure. Keep the sort atomic with respect to aliases;
-            // the stable sort preserves the source order of equal elements.
-            Rc::make_mut(&mut values).sort_by(|left, right| {
-                from_ordering.unwrap_func1()(compare.unwrap_func2()(left.clone(), right.clone()))
-                    .unwrap_int().cmp(&0)
-            });
+            let mut buf = cell.lock();
+            match &mut *buf {
+                PurustSTBuf::Empty => {}
+                PurustSTBuf::Ints(v) => {
+                    Rc::make_mut(v).sort_by(|&left, &right| {
+                        from_ordering(compare(crate::Value::Int(left), crate::Value::Int(right)))
+                            .unwrap_int().cmp(&0)
+                    });
+                }
+                PurustSTBuf::Boxed(v) => {
+                    Rc::make_mut(v).sort_by(|left, right| {
+                        from_ordering(compare(left.clone(), right.clone()))
+                            .unwrap_int().cmp(&0)
+                    });
+                }
+            }
         }
         array
     }))
@@ -173,11 +553,20 @@ pub fn Data_Array_ST_sortByImpl() -> crate::UnknownType {
 
 pub fn Data_Array_ST_toAssocArrayImpl() -> crate::UnknownType {
     crate::Value::Func1(purust_core::Func1::Static(|array| {
-        let values = purust_st_array(&array).lock().clone();
-        crate::Value::Array(Rc::new(values.iter().enumerate().map(|(index, value)| {
-            crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
-                index: Some(crate::mk_int(index as i64)), value: Some(value.clone()), ..Default::default()
-            }))
-        }).collect()))
+        let guard = purust_st_array(&array).lock();
+        let out: Vec<crate::UnknownType> = match &*guard {
+            PurustSTBuf::Empty => Vec::new(),
+            PurustSTBuf::Ints(values) => values.iter().enumerate().map(|(index, &value)| {
+                crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
+                    index: Some(crate::mk_int(index as i64)), value: Some(crate::mk_int(value)), ..Default::default()
+                }))
+            }).collect(),
+            PurustSTBuf::Boxed(values) => values.iter().enumerate().map(|(index, value)| {
+                crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
+                    index: Some(crate::mk_int(index as i64)), value: Some(value.clone()), ..Default::default()
+                }))
+            }).collect(),
+        };
+        crate::Value::Array(Rc::new(out))
     }))
 }
