@@ -1,3 +1,3 @@
-pub fn Test_Probe_opaque(value: UnknownType) -> UnknownType {
+pub fn opaque<T>(value: T) -> T {
     std::hint::black_box(value)
 }

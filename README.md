@@ -18,10 +18,10 @@ Module documentation is [published on Pursuit](http://pursuit.purescript.org/pac
 
 ## Rust tests
 
-Run `bin/test -c` to rebuild the sibling `purust` compiler, clear this package's
-caches and generate fresh TAST and Rust. `bin/test` skips the compiler rebuild.
-Both use the compiler's local Spago dependency and select the sibling TAST-enabled
-PureScript fork; `PURS=/path/to/purs` overrides that selection.
+Run `./bin/test` from this package to compile the PureScript and Rust FFI test
+suite with `purust` and Cargo. Pass `-c` (`./bin/test -c`) to clear this
+package's `.spago` and `.cache` first, or set `PURUST_BIN=/path/to/purust` to
+select another compiler binary.
 
 `Test.Main` and all five original test modules are preserved: Array, mutable
 Array/ST, both partial modules, and NonEmptyArray. They retain their original

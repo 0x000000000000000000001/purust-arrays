@@ -290,39 +290,45 @@ pub fn Data_Array_ST_freezeImpl() -> crate::UnknownType {
 
 #[inline]
 pub fn Data_Array_ST_thaw_now(array: crate::UnknownType) -> crate::UnknownType {
-    let buf = match array {
+    let mut array = std::mem::ManuallyDrop::new(array);
+    let buf = match &mut *array {
         crate::Value::Int32Array(v) => {
-            if Rc::strong_count(&v) == 1 { PurustSTBuf::Int32s(v) }
-            else { PurustSTBuf::Int32s(Rc::new(v.as_ref().clone())) }
+            if Rc::strong_count(v) == 1 { PurustSTBuf::Int32s(unsafe { std::ptr::read(v) }) }
+            else { let out = PurustSTBuf::Int32s(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
         }
         crate::Value::IntArray(v) => {
-            if Rc::strong_count(&v) == 1 { PurustSTBuf::Ints(v) }
-            else { PurustSTBuf::Ints(Rc::new(v.as_ref().clone())) }
+            if Rc::strong_count(v) == 1 { PurustSTBuf::Ints(unsafe { std::ptr::read(v) }) }
+            else { let out = PurustSTBuf::Ints(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
         }
         crate::Value::NumberArray(v) => {
-            if Rc::strong_count(&v) == 1 { PurustSTBuf::Numbers(v) }
-            else { PurustSTBuf::Numbers(Rc::new(v.as_ref().clone())) }
+            if Rc::strong_count(v) == 1 { PurustSTBuf::Numbers(unsafe { std::ptr::read(v) }) }
+            else { let out = PurustSTBuf::Numbers(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
         }
         crate::Value::Array(v) => {
             let slice = v.as_slice();
             match slice.first().map(|x| x.resolve()) {
-                None => PurustSTBuf::Empty,
+                None => { drop(std::mem::ManuallyDrop::into_inner(array)); PurustSTBuf::Empty }
                 Some(crate::Value::Int(_)) | Some(crate::Value::Number(_)) | Some(crate::Value::Bool(_)) => {
-                    PurustSTBuf::from_boxed_slice(slice)
+                    let out = PurustSTBuf::from_boxed_slice(slice);
+                    drop(std::mem::ManuallyDrop::into_inner(array));
+                    out
                 }
                 _ => {
-                    if Rc::strong_count(&v) == 1 { PurustSTBuf::Boxed(v) }
-                    else { PurustSTBuf::Boxed(Rc::new(v.as_ref().clone())) }
+                    if Rc::strong_count(v) == 1 { PurustSTBuf::Boxed(unsafe { std::ptr::read(v) }) }
+                    else { let out = PurustSTBuf::Boxed(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
                 }
             }
         }
-        other => match other.resolve() {
-            crate::Value::Int32Array(v) => PurustSTBuf::Int32s(Rc::new(v.as_ref().clone())),
-            crate::Value::IntArray(v) => PurustSTBuf::Ints(Rc::new(v.as_ref().clone())),
-            crate::Value::NumberArray(v) => PurustSTBuf::Numbers(Rc::new(v.as_ref().clone())),
-            crate::Value::Array(v) => PurustSTBuf::from_boxed_slice(v.as_slice()),
-            _ => PurustSTBuf::from_boxed_slice(other.unwrap_array().as_slice()),
-        },
+        _ => {
+            let other = std::mem::ManuallyDrop::into_inner(array);
+            match other.resolve() {
+                crate::Value::Int32Array(v) => PurustSTBuf::Int32s(Rc::new(v.as_ref().clone())),
+                crate::Value::IntArray(v) => PurustSTBuf::Ints(Rc::new(v.as_ref().clone())),
+                crate::Value::NumberArray(v) => PurustSTBuf::Numbers(Rc::new(v.as_ref().clone())),
+                crate::Value::Array(v) => PurustSTBuf::from_boxed_slice(v.as_slice()),
+                _ => PurustSTBuf::from_boxed_slice(other.unwrap_array().as_slice()),
+            }
+        }
     };
     purust_st_array_box(buf)
 }
@@ -998,29 +1004,29 @@ pub fn Data_Array_ST_toAssocArrayImpl() -> crate::UnknownType {
         let out: Vec<crate::UnknownType> = match &*guard {
             PurustSTBuf::Empty => Vec::new(),
             PurustSTBuf::Int32s(values) => values.iter().enumerate().map(|(index, &value)| {
-                crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
+                crate::Record_index_value::into_value(crate::Record_index_value {
                     index: Some(crate::mk_int(index as i64)), value: Some(crate::mk_int(value as i64)), ..Default::default()
-                }))
+                })
             }).collect(),
             PurustSTBuf::Ints(values) => values.iter().enumerate().map(|(index, &value)| {
-                crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
+                crate::Record_index_value::into_value(crate::Record_index_value {
                     index: Some(crate::mk_int(index as i64)), value: Some(crate::mk_int(value)), ..Default::default()
-                }))
+                })
             }).collect(),
             PurustSTBuf::Numbers(values) => values.iter().enumerate().map(|(index, &value)| {
-                crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
+                crate::Record_index_value::into_value(crate::Record_index_value {
                     index: Some(crate::mk_int(index as i64)), value: Some(crate::mk_number(value)), ..Default::default()
-                }))
+                })
             }).collect(),
             PurustSTBuf::Bools(values) => values.iter().enumerate().map(|(index, &value)| {
-                crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
+                crate::Record_index_value::into_value(crate::Record_index_value {
                     index: Some(crate::mk_int(index as i64)), value: Some(crate::mk_bool(value)), ..Default::default()
-                }))
+                })
             }).collect(),
             PurustSTBuf::Boxed(values) => values.iter().enumerate().map(|(index, value)| {
-                crate::Value::Record_index_value(perceus_ptr::PerceusPtr::new(crate::Record_index_value {
+                crate::Record_index_value::into_value(crate::Record_index_value {
                     index: Some(crate::mk_int(index as i64)), value: Some(value.clone()), ..Default::default()
-                }))
+                })
             }).collect(),
         };
         crate::Value::Array(Rc::new(out))
