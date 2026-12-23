@@ -171,6 +171,7 @@ pub fn Data_Array__updateAt() -> UnknownType {
 
 pub fn Data_Array_reverse(xs: UnknownType) -> UnknownType {
     match purust_core::IntItems::from(&xs) {
+        purust_core::IntItems::Empty => Value::EmptyArray,
         purust_core::IntItems::Ints32(values) => mk_int32_array(values.iter().rev().copied().collect()),
         purust_core::IntItems::Ints(values) => mk_int_array(values.iter().rev().copied().collect()),
         purust_core::IntItems::Numbers(values) => mk_number_array(values.iter().rev().copied().collect()),
@@ -180,6 +181,9 @@ pub fn Data_Array_reverse(xs: UnknownType) -> UnknownType {
 }
 
 pub fn Data_Array_concat(arrays: UnknownType) -> UnknownType {
+    if matches!(arrays.resolve(), Value::EmptyArray) {
+        return Value::EmptyArray;
+    }
     let outer = arrays.unwrap_array();
     let mut total_len = 0usize;
     let mut all_ints32 = !outer.is_empty();
@@ -187,6 +191,7 @@ pub fn Data_Array_concat(arrays: UnknownType) -> UnknownType {
     let mut all_nums = !outer.is_empty();
     for xs in outer.iter() {
         match xs.resolve() {
+            Value::EmptyArray => {}
             Value::Int32Array(v) => {
                 total_len += v.len();
                 if !v.is_empty() {
@@ -258,6 +263,7 @@ pub fn Data_Array_concat(arrays: UnknownType) -> UnknownType {
     let mut result = Vec::with_capacity(total_len);
     for xs in outer.iter() {
         match xs.resolve() {
+            Value::EmptyArray => {}
             Value::Array(v) => result.extend(v.iter().cloned()),
             Value::Int32Array(v) => result.extend(v.iter().map(|&n| Value::Int(n as i64))),
             Value::IntArray(v) => result.extend(v.iter().map(|&n| Value::Int(n))),
@@ -278,6 +284,7 @@ pub fn Data_Array_filterImpl() -> UnknownType {
         // the input, so a single exact allocation replaces the growth steps.
         let f = f.unwrap_func1();
         match purust_core::IntItems::from(&xs) {
+            purust_core::IntItems::Empty => Value::EmptyArray,
             purust_core::IntItems::Ints32(values) => {
                 let mut result = Vec::with_capacity(values.len());
                 for &value in values.iter() {
@@ -326,6 +333,7 @@ pub fn Data_Array_partitionImpl() -> UnknownType {
     Value::Func2(Func2::Static(|f, xs| {
         let f = f.unwrap_func1();
         let (yes_val, no_val) = match purust_core::IntItems::from(&xs) {
+            purust_core::IntItems::Empty => (Value::EmptyArray, Value::EmptyArray),
             purust_core::IntItems::Ints32(values) => {
                 let mut yes = Vec::with_capacity(values.len());
                 let mut no = Vec::with_capacity(values.len());
@@ -444,6 +452,7 @@ pub fn Data_Array_sliceImpl() -> UnknownType {
         let end = normalize(end.unwrap_int()).max(start);
         // Slicing an unboxed Int array keeps it unboxed.
         match purust_core::IntItems::from(&xs) {
+            purust_core::IntItems::Empty => Value::EmptyArray,
             purust_core::IntItems::Ints32(values) => mk_int32_array(values[start..end].to_vec()),
             purust_core::IntItems::Ints(values) => mk_int_array(values[start..end].to_vec()),
             purust_core::IntItems::Numbers(values) => mk_number_array(values[start..end].to_vec()),

@@ -1,15 +1,13 @@
-use std::rc::Rc;
-
 // A mutable cell owns a shared immutable buffer. Keeping integer arrays unboxed
 // (`Ints`) eliminates 4x memory traffic on thaw/push/peek/poke/sort/freeze and
 // upgrades lazily to `Boxed` only if a non-Int element is stored.
 pub enum PurustSTBuf {
     Empty,
-    Int32s(Rc<Vec<i32>>),
-    Ints(Rc<Vec<i64>>),
-    Numbers(Rc<Vec<f64>>),
-    Bools(Rc<Vec<bool>>),
-    Boxed(Rc<Vec<crate::UnknownType>>),
+    Int32s(perceus_ptr::PerceusPtr<Vec<i32>>),
+    Ints(perceus_ptr::PerceusPtr<Vec<i64>>),
+    Numbers(perceus_ptr::PerceusPtr<Vec<f64>>),
+    Bools(perceus_ptr::PerceusPtr<Vec<bool>>),
+    Boxed(perceus_ptr::PerceusPtr<Vec<crate::UnknownType>>),
 }
 
 impl PurustSTBuf {
@@ -35,7 +33,7 @@ impl PurustSTBuf {
                         break;
                     }
                 }
-                if all_i32 { return PurustSTBuf::Int32s(Rc::new(out32)); }
+                if all_i32 { return PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(out32)); }
                 let mut out = Vec::with_capacity(slice.len());
                 let mut ok = true;
                 for item in slice {
@@ -46,7 +44,7 @@ impl PurustSTBuf {
                         break;
                     }
                 }
-                if ok { return PurustSTBuf::Ints(Rc::new(out)); }
+                if ok { return PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(out)); }
             }
             crate::Value::Number(_) => {
                 let mut out = Vec::with_capacity(slice.len());
@@ -59,7 +57,7 @@ impl PurustSTBuf {
                         break;
                     }
                 }
-                if ok { return PurustSTBuf::Numbers(Rc::new(out)); }
+                if ok { return PurustSTBuf::Numbers(perceus_ptr::PerceusPtr::new(out)); }
             }
             crate::Value::Bool(_) => {
                 let mut out = Vec::with_capacity(slice.len());
@@ -72,11 +70,11 @@ impl PurustSTBuf {
                         break;
                     }
                 }
-                if ok { return PurustSTBuf::Bools(Rc::new(out)); }
+                if ok { return PurustSTBuf::Bools(perceus_ptr::PerceusPtr::new(out)); }
             }
             _ => {}
         }
-        PurustSTBuf::Boxed(Rc::new(slice.to_vec()))
+        PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(slice.to_vec()))
     }
 
     #[inline(always)]
@@ -92,10 +90,10 @@ impl PurustSTBuf {
     }
 
     #[inline]
-    fn promote_i32_to_i64(&mut self) -> &mut Rc<Vec<i64>> {
+    fn promote_i32_to_i64(&mut self) -> &mut perceus_ptr::PerceusPtr<Vec<i64>> {
         if let PurustSTBuf::Int32s(v) = self {
             let widened: Vec<i64> = v.iter().map(|&x| x as i64).collect();
-            *self = PurustSTBuf::Ints(Rc::new(widened));
+            *self = PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(widened));
         }
         match self {
             PurustSTBuf::Ints(v) => v,
@@ -104,26 +102,26 @@ impl PurustSTBuf {
     }
 
     #[inline]
-    fn to_boxed(&mut self) -> &mut Rc<Vec<crate::UnknownType>> {
+    fn to_boxed(&mut self) -> &mut perceus_ptr::PerceusPtr<Vec<crate::UnknownType>> {
         match self {
             PurustSTBuf::Empty => {
-                *self = PurustSTBuf::Boxed(Rc::new(Vec::new()));
+                *self = PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(Vec::new()));
             }
             PurustSTBuf::Int32s(v) => {
                 let boxed: Vec<crate::UnknownType> = v.iter().map(|&x| crate::Value::Int(x as i64)).collect();
-                *self = PurustSTBuf::Boxed(Rc::new(boxed));
+                *self = PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(boxed));
             }
             PurustSTBuf::Ints(v) => {
                 let boxed: Vec<crate::UnknownType> = v.iter().map(|&x| crate::Value::Int(x)).collect();
-                *self = PurustSTBuf::Boxed(Rc::new(boxed));
+                *self = PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(boxed));
             }
             PurustSTBuf::Numbers(v) => {
                 let boxed: Vec<crate::UnknownType> = v.iter().map(|&x| crate::Value::Number(x)).collect();
-                *self = PurustSTBuf::Boxed(Rc::new(boxed));
+                *self = PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(boxed));
             }
             PurustSTBuf::Bools(v) => {
                 let boxed: Vec<crate::UnknownType> = v.iter().map(|&x| crate::Value::Bool(x)).collect();
-                *self = PurustSTBuf::Boxed(Rc::new(boxed));
+                *self = PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(boxed));
             }
             PurustSTBuf::Boxed(_) => {}
         }
@@ -155,46 +153,46 @@ impl PurustSTBuf {
             PurustSTBuf::Int32s(v) => {
                 if let crate::Value::Int(n) = value {
                     if let Ok(n32) = i32::try_from(n) {
-                        Rc::make_mut(v)[index] = n32;
+                        perceus_ptr::PerceusPtr::make_mut(v)[index] = n32;
                         return true;
                     }
                     let wide = self.promote_i32_to_i64();
-                    Rc::make_mut(wide)[index] = n;
+                    perceus_ptr::PerceusPtr::make_mut(wide)[index] = n;
                     return true;
                 }
                 let boxed = self.to_boxed();
-                Rc::make_mut(boxed)[index] = value;
+                perceus_ptr::PerceusPtr::make_mut(boxed)[index] = value;
                 true
             }
             PurustSTBuf::Ints(v) => {
                 if let crate::Value::Int(n) = value {
-                    Rc::make_mut(v)[index] = n;
+                    perceus_ptr::PerceusPtr::make_mut(v)[index] = n;
                     return true;
                 }
                 let boxed = self.to_boxed();
-                Rc::make_mut(boxed)[index] = value;
+                perceus_ptr::PerceusPtr::make_mut(boxed)[index] = value;
                 true
             }
             PurustSTBuf::Numbers(v) => {
                 if let crate::Value::Number(x) = value {
-                    Rc::make_mut(v)[index] = x;
+                    perceus_ptr::PerceusPtr::make_mut(v)[index] = x;
                     return true;
                 }
                 let boxed = self.to_boxed();
-                Rc::make_mut(boxed)[index] = value;
+                perceus_ptr::PerceusPtr::make_mut(boxed)[index] = value;
                 true
             }
             PurustSTBuf::Bools(v) => {
                 if let crate::Value::Bool(b) = value {
-                    Rc::make_mut(v)[index] = b;
+                    perceus_ptr::PerceusPtr::make_mut(v)[index] = b;
                     return true;
                 }
                 let boxed = self.to_boxed();
-                Rc::make_mut(boxed)[index] = value;
+                perceus_ptr::PerceusPtr::make_mut(boxed)[index] = value;
                 true
             }
             PurustSTBuf::Boxed(v) => {
-                Rc::make_mut(v)[index] = value;
+                perceus_ptr::PerceusPtr::make_mut(v)[index] = value;
                 true
             }
         }
@@ -202,6 +200,8 @@ impl PurustSTBuf {
 }
 
 pub struct PurustSTArray(perceus_ptr::CellLock<PurustSTBuf>);
+
+impl purust_core::PurustFreeze for PurustSTArray {}
 
 impl PurustSTArray {
     #[inline(always)]
@@ -217,7 +217,9 @@ pub fn purust_st_array(value: &crate::UnknownType) -> &PurustSTArray {
 
 #[inline(always)]
 fn purust_st_array_box(buf: PurustSTBuf) -> crate::UnknownType {
-    crate::Value::Class(Rc::new(PurustSTArray(perceus_ptr::CellLock::new(buf))))
+    crate::Value::FastPerceus(purust_core::PurustPerceus::from_perceus(
+        perceus_ptr::PerceusPtr::new(PurustSTArray(perceus_ptr::CellLock::new(buf))),
+    ))
 }
 
 fn purust_st_array_removed(
@@ -243,12 +245,12 @@ pub fn Data_Array_ST_new() -> crate::UnknownType {
 #[inline]
 pub fn Data_Array_ST_unsafeFreeze_now(array: crate::UnknownType) -> crate::UnknownType {
     match &*purust_st_array(&array).lock() {
-        PurustSTBuf::Empty => crate::Value::Array(Rc::new(Vec::new())),
-        PurustSTBuf::Int32s(v) => crate::Value::Int32Array(v.clone()),
-        PurustSTBuf::Ints(v) => crate::Value::IntArray(v.clone()),
-        PurustSTBuf::Numbers(v) => crate::Value::NumberArray(v.clone()),
-        PurustSTBuf::Bools(v) => crate::Value::Array(Rc::new(v.iter().map(|&b| crate::Value::Bool(b)).collect())),
-        PurustSTBuf::Boxed(v) => crate::Value::Array(v.clone()),
+        PurustSTBuf::Empty => crate::Value::EmptyArray,
+        PurustSTBuf::Int32s(v) => if v.is_empty() { crate::Value::EmptyArray } else { crate::Value::Int32Array(v.clone()) },
+        PurustSTBuf::Ints(v) => if v.is_empty() { crate::Value::EmptyArray } else { crate::Value::IntArray(v.clone()) },
+        PurustSTBuf::Numbers(v) => if v.is_empty() { crate::Value::EmptyArray } else { crate::Value::NumberArray(v.clone()) },
+        PurustSTBuf::Bools(v) => crate::mk_array(v.iter().map(|&b| crate::Value::Bool(b)).collect()),
+        PurustSTBuf::Boxed(v) => if v.is_empty() { crate::Value::EmptyArray } else { crate::Value::Array(v.clone()) },
     }
 }
 
@@ -259,6 +261,7 @@ pub fn Data_Array_ST_unsafeFreezeImpl() -> crate::UnknownType {
 #[inline]
 pub fn Data_Array_ST_unsafeThaw_now(array: crate::UnknownType) -> crate::UnknownType {
     let buf = match array.resolve() {
+        crate::Value::EmptyArray => PurustSTBuf::Empty,
         crate::Value::Int32Array(v) => PurustSTBuf::Int32s(v.clone()),
         crate::Value::IntArray(v) => PurustSTBuf::Ints(v.clone()),
         crate::Value::NumberArray(v) => PurustSTBuf::Numbers(v.clone()),
@@ -275,12 +278,12 @@ pub fn Data_Array_ST_unsafeThawImpl() -> crate::UnknownType {
 #[inline]
 pub fn Data_Array_ST_freeze_now(array: crate::UnknownType) -> crate::UnknownType {
     match &*purust_st_array(&array).lock() {
-        PurustSTBuf::Empty => crate::Value::Array(Rc::new(Vec::new())),
-        PurustSTBuf::Int32s(v) => crate::Value::Int32Array(Rc::new(v.as_ref().clone())),
-        PurustSTBuf::Ints(v) => crate::Value::IntArray(Rc::new(v.as_ref().clone())),
-        PurustSTBuf::Numbers(v) => crate::Value::NumberArray(Rc::new(v.as_ref().clone())),
-        PurustSTBuf::Bools(v) => crate::Value::Array(Rc::new(v.iter().map(|&b| crate::Value::Bool(b)).collect())),
-        PurustSTBuf::Boxed(v) => crate::Value::Array(Rc::new(v.as_ref().clone())),
+        PurustSTBuf::Empty => crate::Value::EmptyArray,
+        PurustSTBuf::Int32s(v) => crate::mk_int32_array(v.as_ref().clone()),
+        PurustSTBuf::Ints(v) => crate::mk_int_array(v.as_ref().clone()),
+        PurustSTBuf::Numbers(v) => crate::mk_number_array(v.as_ref().clone()),
+        PurustSTBuf::Bools(v) => crate::mk_array(v.iter().map(|&b| crate::Value::Bool(b)).collect()),
+        PurustSTBuf::Boxed(v) => crate::mk_array(v.as_ref().clone()),
     }
 }
 
@@ -292,17 +295,18 @@ pub fn Data_Array_ST_freezeImpl() -> crate::UnknownType {
 pub fn Data_Array_ST_thaw_now(array: crate::UnknownType) -> crate::UnknownType {
     let mut array = std::mem::ManuallyDrop::new(array);
     let buf = match &mut *array {
+        crate::Value::EmptyArray => PurustSTBuf::Empty,
         crate::Value::Int32Array(v) => {
-            if Rc::strong_count(v) == 1 { PurustSTBuf::Int32s(unsafe { std::ptr::read(v) }) }
-            else { let out = PurustSTBuf::Int32s(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
+            if v.is_unique() { PurustSTBuf::Int32s(unsafe { std::ptr::read(v) }) }
+            else { let out = PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
         }
         crate::Value::IntArray(v) => {
-            if Rc::strong_count(v) == 1 { PurustSTBuf::Ints(unsafe { std::ptr::read(v) }) }
-            else { let out = PurustSTBuf::Ints(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
+            if v.is_unique() { PurustSTBuf::Ints(unsafe { std::ptr::read(v) }) }
+            else { let out = PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
         }
         crate::Value::NumberArray(v) => {
-            if Rc::strong_count(v) == 1 { PurustSTBuf::Numbers(unsafe { std::ptr::read(v) }) }
-            else { let out = PurustSTBuf::Numbers(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
+            if v.is_unique() { PurustSTBuf::Numbers(unsafe { std::ptr::read(v) }) }
+            else { let out = PurustSTBuf::Numbers(perceus_ptr::PerceusPtr::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
         }
         crate::Value::Array(v) => {
             let slice = v.as_slice();
@@ -314,17 +318,18 @@ pub fn Data_Array_ST_thaw_now(array: crate::UnknownType) -> crate::UnknownType {
                     out
                 }
                 _ => {
-                    if Rc::strong_count(v) == 1 { PurustSTBuf::Boxed(unsafe { std::ptr::read(v) }) }
-                    else { let out = PurustSTBuf::Boxed(Rc::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
+                    if v.is_unique() { PurustSTBuf::Boxed(unsafe { std::ptr::read(v) }) }
+                    else { let out = PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(v.as_ref().clone())); drop(std::mem::ManuallyDrop::into_inner(array)); out }
                 }
             }
         }
         _ => {
             let other = std::mem::ManuallyDrop::into_inner(array);
             match other.resolve() {
-                crate::Value::Int32Array(v) => PurustSTBuf::Int32s(Rc::new(v.as_ref().clone())),
-                crate::Value::IntArray(v) => PurustSTBuf::Ints(Rc::new(v.as_ref().clone())),
-                crate::Value::NumberArray(v) => PurustSTBuf::Numbers(Rc::new(v.as_ref().clone())),
+                crate::Value::EmptyArray => PurustSTBuf::Empty,
+                crate::Value::Int32Array(v) => PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
+                crate::Value::IntArray(v) => PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
+                crate::Value::NumberArray(v) => PurustSTBuf::Numbers(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
                 crate::Value::Array(v) => PurustSTBuf::from_boxed_slice(v.as_slice()),
                 _ => PurustSTBuf::from_boxed_slice(other.unwrap_array().as_slice()),
             }
@@ -341,11 +346,11 @@ pub fn Data_Array_ST_thawImpl() -> crate::UnknownType {
 pub fn Data_Array_ST_clone_now(array: crate::UnknownType) -> crate::UnknownType {
     let buf = match &*purust_st_array(&array).lock() {
         PurustSTBuf::Empty => PurustSTBuf::Empty,
-        PurustSTBuf::Int32s(v) => PurustSTBuf::Int32s(Rc::new(v.as_ref().clone())),
-        PurustSTBuf::Ints(v) => PurustSTBuf::Ints(Rc::new(v.as_ref().clone())),
-        PurustSTBuf::Numbers(v) => PurustSTBuf::Numbers(Rc::new(v.as_ref().clone())),
-        PurustSTBuf::Bools(v) => PurustSTBuf::Bools(Rc::new(v.as_ref().clone())),
-        PurustSTBuf::Boxed(v) => PurustSTBuf::Boxed(Rc::new(v.as_ref().clone())),
+        PurustSTBuf::Int32s(v) => PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
+        PurustSTBuf::Ints(v) => PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
+        PurustSTBuf::Numbers(v) => PurustSTBuf::Numbers(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
+        PurustSTBuf::Bools(v) => PurustSTBuf::Bools(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
+        PurustSTBuf::Boxed(v) => PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(v.as_ref().clone())),
     };
     purust_st_array_box(buf)
 }
@@ -393,46 +398,46 @@ pub fn Data_Array_ST_poke_ref_now(index: i64, value: crate::UnknownType, array: 
         PurustSTBuf::Int32s(v) => {
             if let crate::Value::Int(n) = value {
                 if let Ok(n32) = i32::try_from(n) {
-                    Rc::make_mut(v)[idx] = n32;
+                    perceus_ptr::PerceusPtr::make_mut(v)[idx] = n32;
                     return crate::Value::Bool(true);
                 }
                 let wide = buf.promote_i32_to_i64();
-                Rc::make_mut(wide)[idx] = n;
+                perceus_ptr::PerceusPtr::make_mut(wide)[idx] = n;
                 return crate::Value::Bool(true);
             }
             let boxed = buf.to_boxed();
-            Rc::make_mut(boxed)[idx] = value;
+            perceus_ptr::PerceusPtr::make_mut(boxed)[idx] = value;
             crate::Value::Bool(true)
         }
         PurustSTBuf::Ints(v) => {
             if let crate::Value::Int(n) = value {
-                Rc::make_mut(v)[idx] = n;
+                perceus_ptr::PerceusPtr::make_mut(v)[idx] = n;
                 return crate::Value::Bool(true);
             }
             let boxed = buf.to_boxed();
-            Rc::make_mut(boxed)[idx] = value;
+            perceus_ptr::PerceusPtr::make_mut(boxed)[idx] = value;
             crate::Value::Bool(true)
         }
         PurustSTBuf::Numbers(v) => {
             if let crate::Value::Number(x) = value {
-                Rc::make_mut(v)[idx] = x;
+                perceus_ptr::PerceusPtr::make_mut(v)[idx] = x;
                 return crate::Value::Bool(true);
             }
             let boxed = buf.to_boxed();
-            Rc::make_mut(boxed)[idx] = value;
+            perceus_ptr::PerceusPtr::make_mut(boxed)[idx] = value;
             crate::Value::Bool(true)
         }
         PurustSTBuf::Bools(v) => {
             if let crate::Value::Bool(b) = value {
-                Rc::make_mut(v)[idx] = b;
+                perceus_ptr::PerceusPtr::make_mut(v)[idx] = b;
                 return crate::Value::Bool(true);
             }
             let boxed = buf.to_boxed();
-            Rc::make_mut(boxed)[idx] = value;
+            perceus_ptr::PerceusPtr::make_mut(boxed)[idx] = value;
             crate::Value::Bool(true)
         }
         PurustSTBuf::Boxed(v) => {
-            Rc::make_mut(v)[idx] = value;
+            perceus_ptr::PerceusPtr::make_mut(v)[idx] = value;
             crate::Value::Bool(true)
         }
     }
@@ -453,11 +458,11 @@ pub fn Data_Array_ST_pokeImpl() -> crate::UnknownType {
 pub fn Data_Array_ST_pop_now(array: &crate::UnknownType) -> Option<crate::UnknownType> {
     match &mut *purust_st_array(array).lock() {
         PurustSTBuf::Empty => None,
-        PurustSTBuf::Int32s(v) => Rc::make_mut(v).pop().map(|x| crate::Value::Int(x as i64)),
-        PurustSTBuf::Ints(v) => Rc::make_mut(v).pop().map(crate::Value::Int),
-        PurustSTBuf::Numbers(v) => Rc::make_mut(v).pop().map(crate::Value::Number),
-        PurustSTBuf::Bools(v) => Rc::make_mut(v).pop().map(crate::Value::Bool),
-        PurustSTBuf::Boxed(v) => Rc::make_mut(v).pop(),
+        PurustSTBuf::Int32s(v) => perceus_ptr::PerceusPtr::make_mut(v).pop().map(|x| crate::Value::Int(x as i64)),
+        PurustSTBuf::Ints(v) => perceus_ptr::PerceusPtr::make_mut(v).pop().map(crate::Value::Int),
+        PurustSTBuf::Numbers(v) => perceus_ptr::PerceusPtr::make_mut(v).pop().map(crate::Value::Number),
+        PurustSTBuf::Bools(v) => perceus_ptr::PerceusPtr::make_mut(v).pop().map(crate::Value::Bool),
+        PurustSTBuf::Boxed(v) => perceus_ptr::PerceusPtr::make_mut(v).pop(),
     }
 }
 
@@ -476,19 +481,19 @@ pub fn Data_Array_ST_shiftImpl() -> crate::UnknownType {
             match &mut *buf {
                 PurustSTBuf::Empty => None,
                 PurustSTBuf::Int32s(v) => {
-                    if v.is_empty() { None } else { Some(crate::Value::Int(Rc::make_mut(v).remove(0) as i64)) }
+                    if v.is_empty() { None } else { Some(crate::Value::Int(perceus_ptr::PerceusPtr::make_mut(v).remove(0) as i64)) }
                 }
                 PurustSTBuf::Ints(v) => {
-                    if v.is_empty() { None } else { Some(crate::Value::Int(Rc::make_mut(v).remove(0))) }
+                    if v.is_empty() { None } else { Some(crate::Value::Int(perceus_ptr::PerceusPtr::make_mut(v).remove(0))) }
                 }
                 PurustSTBuf::Numbers(v) => {
-                    if v.is_empty() { None } else { Some(crate::Value::Number(Rc::make_mut(v).remove(0))) }
+                    if v.is_empty() { None } else { Some(crate::Value::Number(perceus_ptr::PerceusPtr::make_mut(v).remove(0))) }
                 }
                 PurustSTBuf::Bools(v) => {
-                    if v.is_empty() { None } else { Some(crate::Value::Bool(Rc::make_mut(v).remove(0))) }
+                    if v.is_empty() { None } else { Some(crate::Value::Bool(perceus_ptr::PerceusPtr::make_mut(v).remove(0))) }
                 }
                 PurustSTBuf::Boxed(v) => {
-                    if v.is_empty() { None } else { Some(Rc::make_mut(v).remove(0)) }
+                    if v.is_empty() { None } else { Some(perceus_ptr::PerceusPtr::make_mut(v).remove(0)) }
                 }
             }
         };
@@ -506,90 +511,90 @@ pub fn Data_Array_ST_push_ref_now(value: crate::UnknownType, array: &crate::Unkn
                 if let Ok(n32) = i32::try_from(n) {
                     let mut v = Vec::with_capacity(16);
                     v.push(n32);
-                    *buf = PurustSTBuf::Int32s(Rc::new(v));
+                    *buf = PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(v));
                 } else {
                     let mut v = Vec::with_capacity(16);
                     v.push(n);
-                    *buf = PurustSTBuf::Ints(Rc::new(v));
+                    *buf = PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(v));
                 }
                 1
             }
             crate::Value::Number(x) => {
                 let mut v = Vec::with_capacity(16);
                 v.push(x);
-                *buf = PurustSTBuf::Numbers(Rc::new(v));
+                *buf = PurustSTBuf::Numbers(perceus_ptr::PerceusPtr::new(v));
                 1
             }
             crate::Value::Bool(b) => {
                 let mut v = Vec::with_capacity(16);
                 v.push(b);
-                *buf = PurustSTBuf::Bools(Rc::new(v));
+                *buf = PurustSTBuf::Bools(perceus_ptr::PerceusPtr::new(v));
                 1
             }
             other => {
                 let mut v = Vec::with_capacity(16);
                 v.push(other);
-                *buf = PurustSTBuf::Boxed(Rc::new(v));
+                *buf = PurustSTBuf::Boxed(perceus_ptr::PerceusPtr::new(v));
                 1
             }
         },
         PurustSTBuf::Int32s(v) => {
             if let crate::Value::Int(n) = value {
                 if let Ok(n32) = i32::try_from(n) {
-                    let vec = Rc::make_mut(v);
+                    let vec = perceus_ptr::PerceusPtr::make_mut(v);
                     vec.push(n32);
                     vec.len()
                 } else {
                     let wide = buf.promote_i32_to_i64();
-                    let vec = Rc::make_mut(wide);
+                    let vec = perceus_ptr::PerceusPtr::make_mut(wide);
                     vec.push(n);
                     vec.len()
                 }
             } else {
                 let boxed = buf.to_boxed();
-                let vec = Rc::make_mut(boxed);
+                let vec = perceus_ptr::PerceusPtr::make_mut(boxed);
                 vec.push(value);
                 vec.len()
             }
         }
         PurustSTBuf::Ints(v) => {
             if let crate::Value::Int(n) = value {
-                let vec = Rc::make_mut(v);
+                let vec = perceus_ptr::PerceusPtr::make_mut(v);
                 vec.push(n);
                 vec.len()
             } else {
                 let boxed = buf.to_boxed();
-                let vec = Rc::make_mut(boxed);
+                let vec = perceus_ptr::PerceusPtr::make_mut(boxed);
                 vec.push(value);
                 vec.len()
             }
         }
         PurustSTBuf::Numbers(v) => {
             if let crate::Value::Number(x) = value {
-                let vec = Rc::make_mut(v);
+                let vec = perceus_ptr::PerceusPtr::make_mut(v);
                 vec.push(x);
                 vec.len()
             } else {
                 let boxed = buf.to_boxed();
-                let vec = Rc::make_mut(boxed);
+                let vec = perceus_ptr::PerceusPtr::make_mut(boxed);
                 vec.push(value);
                 vec.len()
             }
         }
         PurustSTBuf::Bools(v) => {
             if let crate::Value::Bool(b) = value {
-                let vec = Rc::make_mut(v);
+                let vec = perceus_ptr::PerceusPtr::make_mut(v);
                 vec.push(b);
                 vec.len()
             } else {
                 let boxed = buf.to_boxed();
-                let vec = Rc::make_mut(boxed);
+                let vec = perceus_ptr::PerceusPtr::make_mut(boxed);
                 vec.push(value);
                 vec.len()
             }
         }
         PurustSTBuf::Boxed(v) => {
-            let vec = Rc::make_mut(v);
+            let vec = perceus_ptr::PerceusPtr::make_mut(v);
             vec.push(value);
             vec.len()
         }
@@ -613,36 +618,36 @@ pub fn Data_Array_ST_pushAll_now(inserted: crate::UnknownType, array: crate::Unk
     match (inserted.resolve(), &mut *buf) {
         (crate::Value::Int32Array(ins), PurustSTBuf::Empty) => {
             let len = ins.len();
-            *buf = PurustSTBuf::Int32s(Rc::new(ins.as_ref().clone()));
+            *buf = PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(ins.as_ref().clone()));
             return crate::mk_int(len as i64);
         }
         (crate::Value::Int32Array(ins), PurustSTBuf::Int32s(v)) => {
-            let vec = Rc::make_mut(v);
+            let vec = perceus_ptr::PerceusPtr::make_mut(v);
             vec.extend_from_slice(ins.as_slice());
             return crate::mk_int(vec.len() as i64);
         }
         (crate::Value::Int32Array(ins), PurustSTBuf::Ints(v)) => {
-            let vec = Rc::make_mut(v);
+            let vec = perceus_ptr::PerceusPtr::make_mut(v);
             vec.extend(ins.iter().map(|&x| x as i64));
             return crate::mk_int(vec.len() as i64);
         }
         (crate::Value::IntArray(ins), PurustSTBuf::Empty) => {
             let len = ins.len();
-            *buf = PurustSTBuf::Ints(Rc::new(ins.as_ref().clone()));
+            *buf = PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(ins.as_ref().clone()));
             return crate::mk_int(len as i64);
         }
         (crate::Value::IntArray(ins), PurustSTBuf::Ints(v)) => {
-            let vec = Rc::make_mut(v);
+            let vec = perceus_ptr::PerceusPtr::make_mut(v);
             vec.extend_from_slice(ins.as_slice());
             return crate::mk_int(vec.len() as i64);
         }
         (crate::Value::NumberArray(ins), PurustSTBuf::Empty) => {
             let len = ins.len();
-            *buf = PurustSTBuf::Numbers(Rc::new(ins.as_ref().clone()));
+            *buf = PurustSTBuf::Numbers(perceus_ptr::PerceusPtr::new(ins.as_ref().clone()));
             return crate::mk_int(len as i64);
         }
         (crate::Value::NumberArray(ins), PurustSTBuf::Numbers(v)) => {
-            let vec = Rc::make_mut(v);
+            let vec = perceus_ptr::PerceusPtr::make_mut(v);
             vec.extend_from_slice(ins.as_slice());
             return crate::mk_int(vec.len() as i64);
         }
@@ -650,7 +655,7 @@ pub fn Data_Array_ST_pushAll_now(inserted: crate::UnknownType, array: crate::Unk
     }
     let inserted = inserted.unwrap_array();
     let boxed = buf.to_boxed();
-    let vec = Rc::make_mut(boxed);
+    let vec = perceus_ptr::PerceusPtr::make_mut(boxed);
     vec.extend(inserted.iter().cloned());
     crate::mk_int(vec.len() as i64)
 }
@@ -666,31 +671,31 @@ pub fn Data_Array_ST_unshiftAllImpl() -> crate::UnknownType {
         match (inserted.resolve(), &mut *buf) {
             (crate::Value::Int32Array(ins), PurustSTBuf::Empty) => {
                 let len = ins.len();
-                *buf = PurustSTBuf::Int32s(Rc::new(ins.as_ref().clone()));
+                *buf = PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(ins.as_ref().clone()));
                 return crate::mk_int(len as i64);
             }
             (crate::Value::Int32Array(ins), PurustSTBuf::Int32s(v)) => {
-                let vec = Rc::make_mut(v);
+                let vec = perceus_ptr::PerceusPtr::make_mut(v);
                 vec.splice(0..0, ins.iter().copied());
                 return crate::mk_int(vec.len() as i64);
             }
             (crate::Value::IntArray(ins), PurustSTBuf::Empty) => {
                 let len = ins.len();
-                *buf = PurustSTBuf::Ints(Rc::new(ins.as_ref().clone()));
+                *buf = PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(ins.as_ref().clone()));
                 return crate::mk_int(len as i64);
             }
             (crate::Value::IntArray(ins), PurustSTBuf::Ints(v)) => {
-                let vec = Rc::make_mut(v);
+                let vec = perceus_ptr::PerceusPtr::make_mut(v);
                 vec.splice(0..0, ins.iter().copied());
                 return crate::mk_int(vec.len() as i64);
             }
             (crate::Value::NumberArray(ins), PurustSTBuf::Empty) => {
                 let len = ins.len();
-                *buf = PurustSTBuf::Numbers(Rc::new(ins.as_ref().clone()));
+                *buf = PurustSTBuf::Numbers(perceus_ptr::PerceusPtr::new(ins.as_ref().clone()));
                 return crate::mk_int(len as i64);
             }
             (crate::Value::NumberArray(ins), PurustSTBuf::Numbers(v)) => {
-                let vec = Rc::make_mut(v);
+                let vec = perceus_ptr::PerceusPtr::make_mut(v);
                 vec.splice(0..0, ins.iter().copied());
                 return crate::mk_int(vec.len() as i64);
             }
@@ -698,7 +703,7 @@ pub fn Data_Array_ST_unshiftAllImpl() -> crate::UnknownType {
         }
         let inserted = inserted.unwrap_array();
         let boxed = buf.to_boxed();
-        let vec = Rc::make_mut(boxed);
+        let vec = perceus_ptr::PerceusPtr::make_mut(boxed);
         vec.splice(0..0, inserted.iter().cloned());
         crate::mk_int(vec.len() as i64)
     }))
@@ -719,6 +724,7 @@ pub fn Data_Array_ST_splice_now(index: i64, count: i64, inserted: crate::Unknown
     // Keep Int32Array / IntArray unboxed when splicing ints.
     if matches!(&*buf, PurustSTBuf::Int32s(_) | PurustSTBuf::Empty) {
         let all_i32: Option<Vec<i32>> = match inserted.resolve() {
+            crate::Value::EmptyArray => Some(Vec::new()),
             crate::Value::Int32Array(ins) => Some(ins.as_ref().clone()),
             crate::Value::Array(ins) => {
                 let mut tmp = Vec::with_capacity(ins.len());
@@ -744,13 +750,13 @@ pub fn Data_Array_ST_splice_now(index: i64, count: i64, inserted: crate::Unknown
             match &mut *buf {
                 PurustSTBuf::Empty => {
                     if !ins_ints.is_empty() {
-                        *buf = PurustSTBuf::Int32s(Rc::new(ins_ints));
+                        *buf = PurustSTBuf::Int32s(perceus_ptr::PerceusPtr::new(ins_ints));
                     }
-                    return crate::Value::Int32Array(Rc::new(Vec::new()));
+                    return crate::Value::EmptyArray;
                 }
                 PurustSTBuf::Int32s(v) => {
-                    let result: Vec<i32> = Rc::make_mut(v).splice(start..start + removed, ins_ints).collect();
-                    return crate::Value::Int32Array(Rc::new(result));
+                    let result: Vec<i32> = perceus_ptr::PerceusPtr::make_mut(v).splice(start..start + removed, ins_ints).collect();
+                    return crate::mk_int32_array(result);
                 }
                 _ => unreachable!(),
             }
@@ -758,6 +764,7 @@ pub fn Data_Array_ST_splice_now(index: i64, count: i64, inserted: crate::Unknown
     }
     if matches!(&*buf, PurustSTBuf::Ints(_) | PurustSTBuf::Empty) {
         let all_ints: Option<Vec<i64>> = match inserted.resolve() {
+            crate::Value::EmptyArray => Some(Vec::new()),
             crate::Value::IntArray(ins) => Some(ins.as_ref().clone()),
             crate::Value::Array(ins) => {
                 let mut tmp = Vec::with_capacity(ins.len());
@@ -778,13 +785,13 @@ pub fn Data_Array_ST_splice_now(index: i64, count: i64, inserted: crate::Unknown
             match &mut *buf {
                 PurustSTBuf::Empty => {
                     if !ins_ints.is_empty() {
-                        *buf = PurustSTBuf::Ints(Rc::new(ins_ints));
+                        *buf = PurustSTBuf::Ints(perceus_ptr::PerceusPtr::new(ins_ints));
                     }
-                    return crate::Value::IntArray(Rc::new(Vec::new()));
+                    return crate::Value::EmptyArray;
                 }
                 PurustSTBuf::Ints(v) => {
-                    let result: Vec<i64> = Rc::make_mut(v).splice(start..start + removed, ins_ints).collect();
-                    return crate::Value::IntArray(Rc::new(result));
+                    let result: Vec<i64> = perceus_ptr::PerceusPtr::make_mut(v).splice(start..start + removed, ins_ints).collect();
+                    return crate::mk_int_array(result);
                 }
                 _ => unreachable!(),
             }
@@ -793,8 +800,8 @@ pub fn Data_Array_ST_splice_now(index: i64, count: i64, inserted: crate::Unknown
 
     let inserted = inserted.unwrap_array();
     let boxed = buf.to_boxed();
-    let result = Rc::make_mut(boxed).splice(start..start + removed, inserted.iter().cloned()).collect();
-    crate::Value::Array(Rc::new(result))
+    let result = perceus_ptr::PerceusPtr::make_mut(boxed).splice(start..start + removed, inserted.iter().cloned()).collect();
+    crate::mk_array(result)
 }
 
 pub fn Data_Array_ST_spliceImpl() -> crate::UnknownType {
@@ -810,9 +817,9 @@ pub fn Data_Array_ST_sort_ints_asc_now(array: crate::UnknownType) -> crate::Unkn
         let mut buf = cell.lock();
         match &mut *buf {
             PurustSTBuf::Empty => {}
-            PurustSTBuf::Int32s(v) => Rc::make_mut(v).sort_unstable(),
-            PurustSTBuf::Ints(v) => Rc::make_mut(v).sort_unstable(),
-            _ => Rc::make_mut(buf.to_boxed()).sort_by(|l, r| l.unwrap_int().cmp(&r.unwrap_int())),
+            PurustSTBuf::Int32s(v) => perceus_ptr::PerceusPtr::make_mut(v).sort_unstable(),
+            PurustSTBuf::Ints(v) => perceus_ptr::PerceusPtr::make_mut(v).sort_unstable(),
+            _ => perceus_ptr::PerceusPtr::make_mut(buf.to_boxed()).sort_by(|l, r| l.unwrap_int().cmp(&r.unwrap_int())),
         }
     }
     array
@@ -825,9 +832,9 @@ pub fn Data_Array_ST_sort_ints_desc_now(array: crate::UnknownType) -> crate::Unk
         let mut buf = cell.lock();
         match &mut *buf {
             PurustSTBuf::Empty => {}
-            PurustSTBuf::Int32s(v) => Rc::make_mut(v).sort_unstable_by(|a, b| b.cmp(a)),
-            PurustSTBuf::Ints(v) => Rc::make_mut(v).sort_unstable_by(|a, b| b.cmp(a)),
-            _ => Rc::make_mut(buf.to_boxed()).sort_by(|l, r| r.unwrap_int().cmp(&l.unwrap_int())),
+            PurustSTBuf::Int32s(v) => perceus_ptr::PerceusPtr::make_mut(v).sort_unstable_by(|a, b| b.cmp(a)),
+            PurustSTBuf::Ints(v) => perceus_ptr::PerceusPtr::make_mut(v).sort_unstable_by(|a, b| b.cmp(a)),
+            _ => perceus_ptr::PerceusPtr::make_mut(buf.to_boxed()).sort_by(|l, r| r.unwrap_int().cmp(&l.unwrap_int())),
         }
     }
     array
@@ -844,19 +851,19 @@ pub fn Data_Array_ST_sort_by_inline<F: FnMut(&crate::UnknownType, &crate::Unknow
         match &mut *buf {
             PurustSTBuf::Empty => {}
             PurustSTBuf::Int32s(v) => {
-                Rc::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Int(l as i64), &crate::Value::Int(r as i64)));
+                perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Int(l as i64), &crate::Value::Int(r as i64)));
             }
             PurustSTBuf::Ints(v) => {
-                Rc::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Int(l), &crate::Value::Int(r)));
+                perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Int(l), &crate::Value::Int(r)));
             }
             PurustSTBuf::Numbers(v) => {
-                Rc::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Number(l), &crate::Value::Number(r)));
+                perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Number(l), &crate::Value::Number(r)));
             }
             PurustSTBuf::Bools(v) => {
-                Rc::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Bool(l), &crate::Value::Bool(r)));
+                perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&l, &r| cmp(&crate::Value::Bool(l), &crate::Value::Bool(r)));
             }
             PurustSTBuf::Boxed(v) => {
-                Rc::make_mut(v).sort_by(|left, right| cmp(left, right));
+                perceus_ptr::PerceusPtr::make_mut(v).sort_by(|left, right| cmp(left, right));
             }
         }
     }
@@ -890,7 +897,7 @@ pub fn Data_Array_ST_sort_with_inline<
                 for (_, i) in pairs {
                     out.push(slice[i]);
                 }
-                *values = Rc::new(out);
+                *values = perceus_ptr::PerceusPtr::new(out);
             }
             PurustSTBuf::Ints(values) => {
                 let slice = values.as_slice();
@@ -904,7 +911,7 @@ pub fn Data_Array_ST_sort_with_inline<
                 for (_, i) in pairs {
                     out.push(slice[i]);
                 }
-                *values = Rc::new(out);
+                *values = perceus_ptr::PerceusPtr::new(out);
             }
             PurustSTBuf::Numbers(values) => {
                 let slice = values.as_slice();
@@ -918,7 +925,7 @@ pub fn Data_Array_ST_sort_with_inline<
                 for (_, i) in pairs {
                     out.push(slice[i]);
                 }
-                *values = Rc::new(out);
+                *values = perceus_ptr::PerceusPtr::new(out);
             }
             PurustSTBuf::Bools(values) => {
                 let slice = values.as_slice();
@@ -932,7 +939,7 @@ pub fn Data_Array_ST_sort_with_inline<
                 for (_, i) in pairs {
                     out.push(slice[i]);
                 }
-                *values = Rc::new(out);
+                *values = perceus_ptr::PerceusPtr::new(out);
             }
             PurustSTBuf::Boxed(values) => {
                 let slice = values.as_slice();
@@ -946,7 +953,7 @@ pub fn Data_Array_ST_sort_with_inline<
                 for (_, i) in pairs {
                     out.push(slice[i].clone());
                 }
-                *values = Rc::new(out);
+                *values = perceus_ptr::PerceusPtr::new(out);
             }
         }
     }
@@ -963,31 +970,31 @@ pub fn Data_Array_ST_sortByImpl() -> crate::UnknownType {
             match &mut *buf {
                 PurustSTBuf::Empty => {}
                 PurustSTBuf::Int32s(v) => {
-                    Rc::make_mut(v).sort_by(|&left, &right| {
+                    perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&left, &right| {
                         from_ordering(compare(crate::Value::Int(left as i64), crate::Value::Int(right as i64)))
                             .unwrap_int().cmp(&0)
                     });
                 }
                 PurustSTBuf::Ints(v) => {
-                    Rc::make_mut(v).sort_by(|&left, &right| {
+                    perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&left, &right| {
                         from_ordering(compare(crate::Value::Int(left), crate::Value::Int(right)))
                             .unwrap_int().cmp(&0)
                     });
                 }
                 PurustSTBuf::Numbers(v) => {
-                    Rc::make_mut(v).sort_by(|&left, &right| {
+                    perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&left, &right| {
                         from_ordering(compare(crate::Value::Number(left), crate::Value::Number(right)))
                             .unwrap_int().cmp(&0)
                     });
                 }
                 PurustSTBuf::Bools(v) => {
-                    Rc::make_mut(v).sort_by(|&left, &right| {
+                    perceus_ptr::PerceusPtr::make_mut(v).sort_by(|&left, &right| {
                         from_ordering(compare(crate::Value::Bool(left), crate::Value::Bool(right)))
                             .unwrap_int().cmp(&0)
                     });
                 }
                 PurustSTBuf::Boxed(v) => {
-                    Rc::make_mut(v).sort_by(|left, right| {
+                    perceus_ptr::PerceusPtr::make_mut(v).sort_by(|left, right| {
                         from_ordering(compare(left.clone(), right.clone()))
                             .unwrap_int().cmp(&0)
                     });
@@ -1029,6 +1036,6 @@ pub fn Data_Array_ST_toAssocArrayImpl() -> crate::UnknownType {
                 })
             }).collect(),
         };
-        crate::Value::Array(Rc::new(out))
+        crate::mk_array(out)
     }))
 }
