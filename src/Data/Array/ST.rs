@@ -489,7 +489,9 @@ pub fn Data_Array_ST_new() -> crate::UnknownType {
 
 #[inline]
 pub fn Data_Array_ST_unsafeFreeze_now(array: crate::UnknownType) -> crate::UnknownType {
-    if let crate::Value::FastPerceus(fp) = array {
+    let mut array = std::mem::ManuallyDrop::new(array);
+    if let crate::Value::FastPerceus(fp) = &mut *array {
+        let fp = unsafe { std::ptr::read(fp) };
         if let Ok(ptr) = fp.into_perceus::<PurustSTArray>() {
             if ptr.is_unique() {
                 let mut buf = ptr.lock();
@@ -510,7 +512,9 @@ pub fn Data_Array_ST_unsafeFreeze_now(array: crate::UnknownType) -> crate::Unkno
         }
         panic!("expected PurustSTArray");
     }
-    purust_st_array(&array).lock().unsafe_freeze_shared()
+    let array = std::mem::ManuallyDrop::into_inner(array);
+    let out = purust_st_array(&array).lock().unsafe_freeze_shared();
+    out
 }
 
 pub fn Data_Array_ST_unsafeFreezeImpl() -> crate::UnknownType {
